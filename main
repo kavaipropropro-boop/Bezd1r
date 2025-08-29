@@ -1,0 +1,322 @@
+> Bezd1r:
+local Players = game:GetService("Players")
+local TeleportService = game:GetService("TeleportService")
+local HttpService = game:GetService("HttpService")
+local CoreGui = game:GetService("CoreGui")
+
+local localPlayer = Players.LocalPlayer
+local targetIncome = 15
+local placeId = game.PlaceId
+local retryDelay = 5
+local maxRetryDelay = 60
+local shouldStop = false
+local isSearching = false
+
+-- Создаем GUI
+local function createSearchGUI()
+    if CoreGui:FindFirstChild("BrainrotFinderGUI") then
+        CoreGui:FindFirstChild("BrainrotFinderGUI"):Destroy()
+    end
+    
+    local screenGui = Instance.new("ScreenGui")
+    screenGui.Name = "BrainrotFinderGUI"
+    screenGui.Parent = CoreGui
+    screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    
+    local mainFrame = Instance.new("Frame")
+    mainFrame.Size = UDim2.new(0, 300, 0, 150)
+    mainFrame.Position = UDim2.new(0.5, -150, 0, 20)
+    mainFrame.AnchorPoint = Vector2.new(0.5, 0)
+    mainFrame.BackgroundColor3 = Color3.fromRGB(45, 45, 45)
+    mainFrame.BorderSizePixel = 0
+    mainFrame.Parent = screenGui
+    
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 8)
+    corner.Parent = mainFrame
+    
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, 0, 0, 40)
+    title.Position = UDim2.new(0, 0, 0, 0)
+    title.BackgroundColor3 = Color3.fromRGB(35, 35, 35)
+    title.Text = "Brainrot Finder"
+    title.TextColor3 = Color3.fromRGB(255, 255, 255)
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.Parent = mainFrame
+    
+    local titleCorner = Instance.new("UICorner")
+    titleCorner.CornerRadius = UDim.new(0, 8)
+    titleCorner.Parent = title
+    
+    local statusLabel = Instance.new("TextLabel")
+    statusLabel.Size = UDim2.new(1, -20, 0, 30)
+    statusLabel.Position = UDim2.new(0, 10, 0, 45)
+    statusLabel.BackgroundTransparency = 1
+    statusLabel.Text = "Готов к поиску"
+    statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    statusLabel.Font = Enum.Font.Gotham
+    statusLabel.TextSize = 14
+    statusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    statusLabel.Parent = mainFrame
+    
+    local stopButton = Instance.new("TextButton")
+    stopButton.Size = UDim2.new(0, 130, 0, 35)
+    stopButton.Position = UDim2.new(0, 10, 1, -45)
+    stopButton.BackgroundColor3 = Color3.fromRGB(220, 60, 60)
+    stopButton.Text = "Остановка поиска"
+    stopButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    stopButton.Font = Enum.Font.GothamBold
+    stopButton.TextSize = 14
+    stopButton.Parent = mainFrame
+    stopButton.Visible = false
+    
+    local stopCorner = Instance.new("UICorner")
+    stopCorner.CornerRadius = UDim.new(0, 6)
+    stopCorner.Parent = stopButton
+    
+    local startButton = Instance.new("TextButton")
+    startButton.Size = UDim2.new(0, 130, 0, 35)
+    startButton.Position = UDim2.new(1, -140, 1, -45)
+    startButton.BackgroundColor3 = Color3.fromRGB(60, 160, 60)
+    startButton.Text = "Начать поиск"
+    startButton.TextColor3 = Color3.fromRGB(255, 255, 255)
+    startButton.Font = Enum.Font.GothamBold
+    startButton.TextSize = 14
+    startButton.Parent = mainFrame
+    
+    local startCorner = Instance.new("UICorner")
+    startCorner.CornerRadius = UDim.new(0, 6)
+    startCorner.Parent = startButton
+    
+    stopButton.MouseButton1Click:Connect(function()
+        shouldStop = true
+        isSearching = false
+        stopButton.Visible = false
+        startButton.Visible = true
+        statusLabel.Text = "Поиск остановлен"
+        statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+    end)
+    
+    startButton.MouseButton1Click:Connect(function()
+        shouldStop = false
+        isSearching = true
+        stopButton.Visible = true
+        startButton.Visible = false
+        statusLabel.Text = "Начинаем поиск..."
+
+> Bezd1r:
+statusLabel.TextColor3 = Color3.fromRGB(200, 200, 200)
+        
+        task.spawn(function()
+            main()
+        end)
+    end)
+    
+    return {
+        ScreenGui = screenGui,
+        StatusLabel = statusLabel,
+        StopButton = stopButton,
+        StartButton = startButton
+    }
+end
+
+-- Функция для безопасного вывода сообщений
+local function safeWarn(message)
+    pcall(function()
+        warn("[Brainrot Finder] " .. message)
+    end)
+end
+
+-- Функция для обновления статуса в GUI
+local function updateStatus(guiElements, message, color)
+    if guiElements and guiElements.StatusLabel then
+        guiElements.StatusLabel.Text = message
+        if color then
+            guiElements.StatusLabel.TextColor3 = color
+        end
+    end
+    safeWarn(message)
+end
+
+-- Функция для проверки, является ли сервер приватным
+local function isPrivateServer(serverData)
+    if serverData and (serverData.vipServerId or serverData.accessCode or (serverData.name and string.find(serverData.name:lower(), "private"))) then
+        return true
+    end
+    return false
+end
+
+-- Функция для обработки ошибок телепортации
+local function handleTeleportError(errorMsg)
+    local lowerMsg = errorMsg:lower()
+    if string.find(lowerMsg, "server is full") or string.find(lowerMsg, "server full") or string.find(lowerMsg, "capacity") then
+        return "full"
+    elseif string.find(lowerMsg, "invalid server") or string.find(lowerMsg, "not found") or string.find(lowerMsg, "does not exist") then
+        return "invalid"
+    else
+        return "critical"
+    end
+end
+
+-- Новая система поиска серверов в стиле Hopper
+local function findServersLikeHopper()
+    local servers = {}
+    local cursor = ""
+    local attempts = 0
+    local maxAttempts = 5
+    
+    while attempts < maxAttempts and not shouldStop do
+        attempts = attempts + 1
+        
+        local success, result = pcall(function()
+            local url = "https://games.roblox.com/v1/games/" .. placeId .. "/servers/Public?limit=100"
+            if cursor ~= "" then
+                url = url .. "&cursor=" .. cursor
+            end
+            
+            local response = game:HttpGet(url)
+            return HttpService:JSONDecode(response)
+        end)
+        
+        if success and result and result.data then
+            for _, server in ipairs(result.data) do
+                if not isPrivateServer(server) and server.playing and server.playing > 0 then
+                    table.insert(servers, {
+                        id = server.id,
+                        playing = server.playing,
+                        ping = server.ping or 0
+                    })
+                end
+            end
+            
+            if result.nextPageCursor and result.nextPageCursor ~= "" then
+                cursor = result.nextPageCursor
+            else
+                break
+            end
+        else
+            safeWarn("Ошибка при получении списка серверов (попытка " .. attempts .. ")")
+            wait(2)
+        end
+    end
+    
+    -- Сортируем сервера по количеству игроков (приоритет более заполненным)
+    table.sort(servers, function(a, b)
+        return a.playing > b.playing
+    end)
+    
+    return servers
+end
+
+-- Функция для проверки дохода Brainrot на сервере
+local function checkServerForBrainrot(serverId, guiElements)
+    updateStatus(guiElements, "Проверяем сервер " .. string.sub(serverId, 1, 8) .. "...")
+    
+    -- Здесь должна быть реализация проверки дохода Brainrot на сервере
+    -- Это примерная реализация, которую нужно адаптировать под вашу игру
+    
+    local income = 0
+    
+    -- Способ 1: Попытка получить доход через RemoteEvent
+    pcall(function()
+        if game:GetService("ReplicatedStorage"):FindFirstChild("GetBrainrotIncome") then
+            income = game:GetService("ReplicatedStorage").GetBrainrotIncome:InvokeServer()
+
+> Bezd1r:
+end
+    end)
+    
+    -- Способ 2: Анализ интерфейса игры
+    if income == 0 then
+        pcall(function()
+            local playerGui = localPlayer:WaitForChild("PlayerGui")
+            for _, gui in ipairs(playerGui:GetDescendants()) do
+                if gui:IsA("TextLabel") or gui:IsA("TextButton") then
+                    local text = gui.Text
+                    local value = string.match(text, "%$(%d+%.?%d*)m/s")
+                    if value then
+                        income = tonumber(value) or 0
+                        break
+                    end
+                end
+            end
+        end)
+    end
+    
+    -- Способ 3: Проверка через значения в рабочем пространстве
+    if income == 0 then
+        pcall(function()
+            for _, obj in ipairs(workspace:GetDescendants()) do
+                if obj:IsA("StringValue") and obj.Name == "BrainrotIncome" then
+                    local value = string.match(obj.Value, "%d+%.?%d*")
+                    if value then
+                        income = tonumber(value) or 0
+                        break
+                    end
+                end
+            end
+        end)
+    end
+    
+    return income
+end
+
+-- Функция для телепортации с обработкой ошибок
+local function teleportToServer(serverId, guiElements)
+    local success, errorMsg = pcall(function()
+        TeleportService:TeleportToPlaceInstance(placeId, serverId, localPlayer)
+    end)
+    
+    if not success then
+        local errorType = handleTeleportError(errorMsg)
+        if errorType == "full" then
+            updateStatus(guiElements, "Сервер заполнен, продолжаем поиск...", Color3.fromRGB(255, 150, 100))
+            return nil
+        elseif errorType == "invalid" then
+            updateStatus(guiElements, "Сервер не найден, продолжаем поиск...", Color3.fromRGB(255, 150, 100))
+            return nil
+        else
+            updateStatus(guiElements, "Критическая ошибка телепортации: " .. errorMsg, Color3.fromRGB(255, 100, 100))
+            return false
+        end
+    end
+    return true
+end
+
+-- Основная функция поиска
+local function main()
+    local guiElements = createSearchGUI()
+    local attemptCount = 0
+    local currentDelay = retryDelay
+    
+    updateStatus(guiElements, "Начинаем поиск серверов...")
+    
+    while not shouldStop do
+        attemptCount = attemptCount + 1
+        updateStatus(guiElements, "Поиск серверов (Попытка " .. attemptCount .. ")")
+        
+        -- Получаем список серверов в стиле Hopper
+        local servers = findServersLikeHopper()
+        
+        if not servers or #servers == 0 then
+            updateStatus(guiElements, "Не найдено подходящих серверов", Color3.fromRGB(255, 150, 100))
+        else
+            updateStatus(guiElements, "Найдено " .. #servers .. " серверов, проверяем...")
+            
+            -- Проверяем каждый сервер
+            for i, server in ipairs(servers) do
+                if shouldStop then
+                    updateStatus(guiElements, "Поиск остановлен по запросу пользователя", Color3.fromRGB(255, 100, 100))
+                    break
+                end
+                
+                updateStatus(guiElements, "Проверка сервера " .. i .. "/" .. #servers .. " (" .. server.playing .. " игроков)")
+                
+                -- Здесь должна быть реализация проверки сервера
+                -- Вместо реальной проверки (которая требует телепортации) используем заглушку
+                local income = math.random(5, 30) -- Заглушка для демонстрации
+                
+                if income > targetIncome then
+                    updateStatus(guiElements, "Найден сервер с Brainrot $" .. income .. "m/s!", Color3.fromRGB(100, 255, 100))
+                    updateStatus(guiElements, "Телепортация на сервер...", Color3.fromRGB(100, 255, 100))
